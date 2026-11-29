@@ -2,6 +2,7 @@
 #include <file_manager.hh>
 #include <fstream>
 #include <vtk_om_binary.hh>
+#include <vtk_binary_utils.hh>
 
 namespace bgk {
 void vtk_om_bin(storage &bgk_storage, const int itime) {
@@ -84,12 +85,13 @@ void vtk_om_bin(storage &bgk_storage, const int itime) {
                 / d_right;
 
             vorticity = 0.5f * (up1 - down1) - 0.5f * (right1 - left1);
-            bin_file.write(reinterpret_cast<const char *>(&vorticity), sizeof(vorticity));
+            utils::write_vtk_binary(bin_file, vorticity);
         }
     }
     bin_file.close();
 
     std::ofstream stream_file(file_name, std::ios::app);
+    stream_file << '\n';
     stream_file << "SCALARS stream float\n";
     stream_file << "LOOKUP_TABLE default\n";
     stream_file.close();
@@ -105,10 +107,13 @@ void vtk_om_bin(storage &bgk_storage, const int itime) {
             vv = bgk_storage.a03_host(i, j) + bgk_storage.a08_host(i, j) + bgk_storage.a12_host(i, j) - bgk_storage.a01_host(i, j) - bgk_storage.a10_host(i, j) - bgk_storage.a17_host(i, j);
 
             phi[j + 1] = phi[j + 1] - vv / den;
-            bin_stream_file.write(reinterpret_cast<const char *>(&phi[j]), sizeof(phi[j]));
+            utils::write_vtk_binary(bin_stream_file, phi[j]);
         }
     }
     bin_stream_file.close();
+    stream_file.open(file_name, std::ios::app);
+    stream_file << '\n';
+    stream_file.close();
 
     std::cout << "I/O: vorticity xy (vtk) done" << "\n";
     auto& file_manager = debug::file_manager::instance();

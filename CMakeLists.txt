@@ -211,6 +211,7 @@ include/bgk2d/prof_j.hh
 include/bgk2d/vtk_xy.hh
 include/bgk2d/file_manager.hh
 include/bgk2d/vtk_xy_binary.hh
+include/bgk2d/vtk_binary_utils.hh
 include/bgk2d/input.hh
 include/bgk2d/setup.hh
 include/bgk2d/utils.hh
@@ -307,19 +308,10 @@ src/kernel_utils.cc
 
 add_executable(bgk2dSYCL ${header_files} ${source_files})
 
-get_property(
-  mdspan_INCLUDE_DIRS
-  TARGET std::mdspan
-  PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
-
-get_property(
-  frozen_INCLUDE_DIRS
-  TARGET frozen
-  PROPERTY INTERFACE_INCLUDE_DIRECTORIES)
-
-target_include_directories(
-  bgk2dSYCL PUBLIC include/bgk2d ${mdspan_INCLUDE_DIRS} ${frozen_INCLUDE_DIRS})
-target_link_libraries(bgk2dSYCL fmt::fmt)
+target_include_directories(bgk2dSYCL PRIVATE include/bgk2d)
+target_link_libraries(bgk2dSYCL PRIVATE fmt::fmt mdspan::mdspan frozen::frozen)
+set_target_properties(bgk2dSYCL PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/run")
 
 # Enable colored output for Ninja
 if(CMAKE_GENERATOR STREQUAL "Ninja")

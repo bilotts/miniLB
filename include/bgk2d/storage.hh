@@ -139,7 +139,7 @@ struct storage {
     real_kinds::mykind svisc, u0, u00, fgrad;
     real_kinds::mykind cteS; // Smagorinsky constant
     real_kinds::mykind u0x, u0y;
-    real_kinds::mykind u_inflow;
+    real_kinds::mykind u_inflow = 0;
 
     // OpenACC variables
     int mydev, ndev;

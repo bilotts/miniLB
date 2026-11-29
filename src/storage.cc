@@ -15,8 +15,8 @@ static constexpr auto cpu_selector = sycl::host_selector{};
 storage::storage()
     : 
       #ifdef DEBUG_HOST_QUEUE
-        host_q(std::make_shared<sycl::queue>(sycl::host_selector_v)),
-        dev_q(std::make_shared<sycl::queue>(sycl::host_selector_v)),
+        host_q(std::make_shared<sycl::queue>(sycl::host_selector{})),
+        dev_q(std::make_shared<sycl::queue>(sycl::host_selector{})),
       #else
         #ifdef SYCL_IN_ORDER_QUEUE
       host_q(std::make_shared<sycl::queue>(cpu_selector, sycl::property::queue::in_order{})),

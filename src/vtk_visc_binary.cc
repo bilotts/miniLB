@@ -1,4 +1,5 @@
 #include <vtk_visc_binary.hh>
+#include <vtk_binary_utils.hh>
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -131,10 +132,13 @@ void vtk_visc_bin(storage& bgk_storage, const int itime){
             omega2 = 1 / Ts;
 
             float viscosity = (2.0 / omega2 - 1.0) / 6.0;
-            bin_file.write(reinterpret_cast<char*>(&viscosity), sizeof(viscosity));
+            utils::write_vtk_binary(bin_file, viscosity);
         }
     }
     bin_file.close();
+    file.open(file_name, std::ios::out | std::ios::app);
+    file << '\n';
+    file.close();
 
     std::cout << "I/O: viscosity (vtk,binary) done" << "\n";
     auto& file_manager = debug::file_manager::instance();

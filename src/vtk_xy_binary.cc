@@ -1,5 +1,6 @@
 #include <iostream>
 #include <vtk_xy_binary.hh>
+#include <vtk_binary_utils.hh>
 #include <sstream>
 #include <string>
 #include <fstream>
@@ -50,15 +51,16 @@ void vtk_xy_bin(storage &bgk_storage, const int itime) {
             den = bgk_storage.a01_host(i,j) + bgk_storage.a03_host(i,j) + bgk_storage.a05_host(i,j) + bgk_storage.a08_host(i,j) + bgk_storage.a10_host(i,j) + bgk_storage.a12_host(i,j) + bgk_storage.a14_host(i,j) + bgk_storage.a17_host(i,j) + bgk_storage.a19_host(i,j) + cte1;
             const auto u_den = u / den;
             const auto w_den = w / den;
-            bin_file.write(reinterpret_cast<const char*>(&u_den), sizeof(u_den));
-            bin_file.write(reinterpret_cast<const char*>(&w_den), sizeof(w_den));
-            bin_file.write(reinterpret_cast<char*>(&zerol), sizeof(zerol));
+            utils::write_vtk_binary(bin_file, u_den);
+            utils::write_vtk_binary(bin_file, w_den);
+            utils::write_vtk_binary(bin_file, zerol);
         }
     }
     bin_file.close();
 
     // Write the scalar data for w
     file.open(file_name, std::ios::out | std::ios::app);
+    file << '\n';
     file << "SCALARS w float\n";
     file << "LOOKUP_TABLE default\n";
     file.close();
@@ -68,13 +70,14 @@ void vtk_xy_bin(storage &bgk_storage, const int itime) {
         for (int i = 1; i <= bgk_storage.l; ++i) {
             w = bgk_storage.a03_host(i,j) + bgk_storage.a08_host(i,j) + bgk_storage.a12_host(i,j) - bgk_storage.a01_host(i,j) - bgk_storage.a10_host(i,j) - bgk_storage.a17_host(i,j);
             const auto w_den = w / den;
-            bin_file.write(reinterpret_cast<const char*>(&w_den), sizeof(w_den));
+            utils::write_vtk_binary(bin_file, w_den);
         }
     }
     bin_file.close();
 
     // Write the scalar data for u
     file.open(file_name, std::ios::out | std::ios::app);
+    file << '\n';
     file << "SCALARS u float\n";
     file << "LOOKUP_TABLE default\n";
     file.close();
@@ -84,13 +87,14 @@ void vtk_xy_bin(storage &bgk_storage, const int itime) {
         for (int i = 1; i <= bgk_storage.l; ++i) {
             u = bgk_storage.a01_host(i,j) + bgk_storage.a03_host(i,j) + bgk_storage.a05_host(i,j) - bgk_storage.a10_host(i,j) - bgk_storage.a12_host(i,j) - bgk_storage.a14_host(i,j);
             const auto u_den = u / den;
-            bin_file.write(reinterpret_cast<const char*>(&u_den), sizeof(u_den));
+            utils::write_vtk_binary(bin_file, u_den);
         }
     }
     bin_file.close();
 
     // Write the scalar data for den
     file.open(file_name, std::ios::out | std::ios::app);
+    file << '\n';
     file << "SCALARS rho float\n";
     file << "LOOKUP_TABLE default\n";
     file.close();
@@ -99,10 +103,13 @@ void vtk_xy_bin(storage &bgk_storage, const int itime) {
     for (int j = 1; j <= bgk_storage.m; ++j) {
         for (int i = 1; i <= bgk_storage.l; ++i) {
             den = bgk_storage.a01_host(i,j) + bgk_storage.a03_host(i,j) + bgk_storage.a05_host(i,j) + bgk_storage.a08_host(i,j) + bgk_storage.a10_host(i,j) + bgk_storage.a12_host(i,j) + bgk_storage.a14_host(i,j) + bgk_storage.a17_host(i,j) + bgk_storage.a19_host(i,j) + cte1;
-            bin_file.write(reinterpret_cast<char*>(&den), sizeof(den));
+            utils::write_vtk_binary(bin_file, den);
         }
     }
     bin_file.close();
+    file.open(file_name, std::ios::out | std::ios::app);
+    file << '\n';
+    file.close();
 
     std::cout << "I/O: plane xy (vtk,binary) done" << "\n";
     auto& file_manager = debug::file_manager::instance();
