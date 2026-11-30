@@ -1,13 +1,13 @@
 &parameters 
 lx=100
 ly=100
-svisc=0.100
-u0=0.1
-itfin=100
-ivtim=10
-isignal=10
+svisc=0.25
+u0=0.05
+itfin=20000
+ivtim=2000
+isignal=1000
 itsave=40000
-icheck=10
+icheck=1000
 irestart=0
 init_v=0
 ipad=0 \
