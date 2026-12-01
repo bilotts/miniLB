@@ -26,10 +26,15 @@ cmake -S . -B build-acpp \
   -DBGK_USE_CASE=LDC \
   -DBGK_PRECISION=SINGLE \
   -DBGK_KERNEL_TYPE=FUSED \
+  -DOPERATOR=BGK \
   -DBGK_DEBUG_HOST_QUEUE=ON
 
 cmake --build build-acpp --parallel 4
 ```
+
+`OPERATOR` accetta `BGK` o `MRT` (anche in minuscolo); CMake definisce
+rispettivamente la macro `BGK` o `MRT`. Per selezionarlo tramite `run.bash`,
+impostare la variabile d'ambiente, ad esempio `OPERATOR=mrt ./run.bash`.
 
 In CMake è stato corretto il collegamento alle dipendenze: la versione di
 mdspan scaricata esporta `mdspan::mdspan` (non `std::mdspan`), e le dipendenze

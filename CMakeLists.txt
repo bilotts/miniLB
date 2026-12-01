@@ -166,6 +166,18 @@ elseif (BGK_KERNEL_TYPE STREQUAL "FUSED")
 else()
   message(FATAL_ERROR "Unsupported BGK_KERNEL_TYPE: ${BGK_KERNEL_TYPE}")
 endif()
+
+set(OPERATOR "BGK" CACHE STRING "Collision operator (BGK, MRT)")
+set_property(CACHE OPERATOR PROPERTY STRINGS BGK MRT)
+string(TOUPPER "${OPERATOR}" OPERATOR_UPPER)
+if (OPERATOR_UPPER STREQUAL "BGK")
+  set(OPERATOR_DEFINE BGK)
+elseif (OPERATOR_UPPER STREQUAL "MRT")
+  set(OPERATOR_DEFINE MRT)
+else()
+  message(FATAL_ERROR "Unsupported OPERATOR: ${OPERATOR}. Use BGK or MRT.")
+endif()
+
 #----------------------------------------------
 # test case
 #----------------------------------------------
@@ -308,6 +320,7 @@ src/kernel_utils.cc
 
 add_executable(bgk2dSYCL ${header_files} ${source_files})
 
+target_compile_definitions(bgk2dSYCL PRIVATE ${OPERATOR_DEFINE})
 target_include_directories(bgk2dSYCL PRIVATE include/bgk2d)
 target_link_libraries(bgk2dSYCL PRIVATE fmt::fmt mdspan::mdspan frozen::frozen)
 set_target_properties(bgk2dSYCL PROPERTIES
@@ -327,6 +340,7 @@ message("   BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 message("   BGK_USE_CASE: ${BGK_USE_CASE}")
 message("   BGK_PRECISION: ${BGK_PRECISION}")
 message("   BGK_KERNEL_TYPE: ${BGK_KERNEL_TYPE}")
+message("   OPERATOR: ${OPERATOR_UPPER}")
 message("   SYCL_IMPL: ${SYCL_IMPL}")
 if(BGK_SYCL_MALLOC_SHARED)
   message("   BGK_SYCL_MALLOC_SHARED: ON")

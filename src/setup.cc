@@ -25,6 +25,15 @@ void print_start_info(const storage& bgk_storage)
                   << "\n";
 #endif
 
+        // Collision operator
+#ifdef MRT
+        std::cout << " Collision operator: MRT"
+                  << "\n";
+#else
+        std::cout << " Collision operator: BGK"
+                  << "\n";
+#endif
+
         // Parallelization
 #ifdef DOCONCURRENT
         std::cout << " GPU Parallelization: DO concurrent   "
