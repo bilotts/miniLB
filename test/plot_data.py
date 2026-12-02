@@ -1,140 +1,129 @@
 import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
 
-# Carica i risultati generati da run_sweep.sh
+# 1. Caricamento e pulizia dati
 df = pd.read_csv("results_sweep.csv")
 
-# ==============================================================================
-# GRAFICO 1: Limite inferiore di stabilità (tau_min - 0.5) vs Risoluzione (D)
-# ==============================================================================
-stable = df[df["diverged"] == 0]
+U0 = 0.1
+df["D"] = 32
+df["Re"] = (U0 * df["D"]) / df["svisc"]
+df["grid_label"] = df["lx"].astype(str) + "x" + df["ly"].astype(str)
 
-if stable.empty:
-    raise RuntimeError(
-        "Nessuna simulazione stabile trovata nel CSV (diverged == 0).")
+# Funzione helper per i grafici di stabilità temporale (iter_reached vs tau)
+def plot_stability_panel(ax, lx, ly, title):
+    sub = df[(df["lx"] == lx) & (df["ly"] == ly)].sort_values("tau", ascending=False)
+    bgk = sub[sub["solver"] == "BGK"]
+    mrt = sub[sub["solver"] == "MRT"]
 
-tau_min_df = (
-    stable.groupby(["solver", "D", "lx", "ly"])
-    .agg(
-        tau_min=("tau", "min"),
-        Re_max=("Re", "max"),
-        avg_mlups=("mlups", "mean"),
-    )
-    .reset_index()
-)
+    ax.plot(bgk["tau"], bgk["iter_reached"], "o-", color="#d62728", linewidth=2, markersize=7, label="BGK")
+    ax.plot(mrt["tau"], mrt["iter_reached"], "s-", color="#1f77b4", linewidth=2, markersize=7, label="MRT")
+    ax.axhline(20000, color="gray", linestyle=":", linewidth=1.5, label="Target completo (20000 iter)")
 
-fig, ax = plt.subplots(figsize=(7.5, 4.8), dpi=300)
+    ax.set_xlim(0.563, 0.499)
+    ax.set_ylim(0, 21500)
+    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.set_xlabel(r"Tempo di rilassamento $\tau$ (decrescente $\rightarrow$ $Re$ crescente)")
+    ax.grid(True, linestyle="--", alpha=0.5)
 
-for solver, marker, color in [("BGK", "o", "#d62728"), ("MRT", "s", "#1f77b4")]:
-    sub = tau_min_df[tau_min_df["solver"] == solver].sort_values("D")
-    if sub.empty:
-        continue
+# === GRAFICO 1A: Finestra di stabilità su 400x100 ===
+fig, ax = plt.subplots(figsize=(8, 4.5), dpi=300)
+plot_stability_panel(ax, 400, 100, r"Finestra di stabilità temporale su griglia $400 \times 100$ ($D = 32$)")
+ax.set_ylabel("Iterazioni completate prima della divergenza")
+ax.legend(loc="lower left")
+plt.tight_layout()
+plt.savefig("survival_iterations_vs_tau.png")
+plt.close(fig)
 
-    ax.plot(
-        sub["D"],
-        sub["tau_min"] - 0.5,
-        marker=marker,
-        linewidth=2.2,
-        markersize=8,
-        color=color,
-        label=f"{solver} ($\\tau_{{\\min}} - 0.5$)",
-    )
+# === GRAFICO 1B: Finestra di stabilità su 800x200 ===
+fig, ax = plt.subplots(figsize=(8, 4.5), dpi=300)
+plot_stability_panel(ax, 800, 200, r"Finestra di stabilità temporale su griglia $800 \times 200$ ($D = 32$, bloccaggio $16\%$)")
+ax.set_ylabel("Iterazioni completate prima della divergenza")
+ax.legend(loc="lower left")
+plt.tight_layout()
+plt.savefig("survival_iterations_vs_tau_800x200.png")
+plt.close(fig)
 
-    for _, row in sub.iterrows():
-        ax.annotate(
-            f"Re={int(row['Re_max'])}",
-            (row["D"], row["tau_min"] - 0.5),
-            textcoords="offset points",
-            xytext=(0, 9 if solver == "BGK" else -15),
-            ha="center",
-            fontsize=8.5,
-            fontweight="bold",
-            color=color,
-        )
+# === GRAFICO 1C: Confronto affiancato 400x100 vs 800x200 ===
+fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(13, 4.5), sharey=True, dpi=300)
+plot_stability_panel(ax_l, 400, 100, r"Griglia $400 \times 100$ (bloccaggio $32\%$)")
+plot_stability_panel(ax_r, 800, 200, r"Griglia $800 \times 200$ (bloccaggio $16\%$)")
+ax_l.set_ylabel("Iterazioni completate")
+ax_r.legend(loc="lower left")
+plt.tight_layout()
+plt.savefig("survival_comparison_400_vs_800.png")
+plt.close(fig)
 
-ax.set_xscale("log", base=2)
+# === GRAFICO 2: Limite inferiore tau_min - 0.5 e Re_max vs Risoluzione ===
+grids_order = ["200x50", "400x100", "800x200"]
+x_pos = np.arange(len(grids_order))
+
+fig, ax = plt.subplots(figsize=(8, 4.8), dpi=300)
+
+for solver, color, marker, offset in [("BGK", "#d62728", "o", -0.06), ("MRT", "#1f77b4", "s", 0.06)]:
+    y_vals = []
+    re_labels = []
+    valid_x = []
+    for idx, g in enumerate(grids_order):
+        stable = df[(df["grid_label"] == g) & (df["solver"] == solver) & (df["diverged"] == 0)]
+        if not stable.empty:
+            min_row = stable.loc[stable["tau"].idxmin()]
+            valid_x.append(idx + offset)
+            y_vals.append(min_row["tau"] - 0.5)
+            re_labels.append(int(round(min_row["Re"])))
+
+    ax.plot(valid_x, y_vals, marker=marker, linestyle="-", color=color, linewidth=2, markersize=8, label=solver)
+    for x_i, y_i, re_i in zip(valid_x, y_vals, re_labels):
+        va = "bottom" if solver == "BGK" else "top"
+        dy = 1.15 if solver == "BGK" else 0.82
+        ax.annotate(f"$Re_{{max}}={re_i}$", (x_i, y_i * dy), ha="center", va=va, fontsize=9, fontweight="bold", color=color)
+
 ax.set_yscale("log")
-ax.set_xticks(sorted(df["D"].unique()))
-ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
-ax.set_xlabel(
-    "Risoluzione cilindro $D$ [nodi] (Griglie: 200x50, 400x100, 800x200)")
-ax.set_ylabel("Distanza dal limite inviscido ($\\tau_{\\min} - 0.5$)")
-ax.set_title(
-    "Limite inferiore di stabilità numerica: BGK vs MRT ($Ma = 0.173$)")
-ax.grid(True, which="both", linestyle="--", alpha=0.4)
-ax.legend(frameon=True)
+ax.set_xticks(x_pos)
+ax.set_xticklabels([r"$200 \times 50$" + "\n(bloccaggio 64%)", r"$400 \times 100$" + "\n(bloccaggio 32%)", r"$800 \times 200$" + "\n(bloccaggio 16%)"])
+ax.set_ylim(5e-3, 6e-2)
+ax.set_ylabel(r"$\tau_{\min} - 0.5 \propto \nu_{\min}$ (scala logaritmica)")
+ax.set_title(r"Limite inferiore di stabilità completa ($20\,000$ iter) e $Re_{\max}$", fontsize=11, fontweight="bold")
+ax.grid(True, which="both", linestyle="--", alpha=0.5)
+ax.legend(loc="upper right")
 plt.tight_layout()
 plt.savefig("tau_min_vs_resolution.png")
-plt.close()
+plt.close(fig)
 
-# ==============================================================================
-# GRAFICO 2: Iterazioni completate prima della divergenza vs tau (griglia 400x100)
-# ==============================================================================
-med = df[(df["lx"] == 400) & (df["ly"] == 100)].sort_values("tau")
-target_it = int(df["itfin"].max())
+# === GRAFICO 3: Confronto Throughput MLUPS (media e deviazione standard) ===
+fig, ax = plt.subplots(figsize=(8, 4.5), dpi=300)
+width = 0.35
 
-fig, ax = plt.subplots(figsize=(7.5, 4.8), dpi=300)
+bgk_means, bgk_stds = [], []
+mrt_means, mrt_stds = [], []
 
-for solver, marker, color in [("BGK", "o", "#d62728"), ("MRT", "s", "#1f77b4")]:
-    sub = med[med["solver"] == solver]
-    if sub.empty:
-        continue
+for g in grids_order:
+    b_sub = df[(df["grid_label"] == g) & (df["solver"] == "BGK")]["mlups"]
+    m_sub = df[(df["grid_label"] == g) & (df["solver"] == "MRT")]["mlups"]
+    bgk_means.append(b_sub.mean())
+    bgk_stds.append(b_sub.std())
+    mrt_means.append(m_sub.mean())
+    mrt_stds.append(m_sub.std())
 
-    ax.plot(
-        sub["tau"],
-        sub["iter_reached"],
-        marker=marker,
-        linewidth=2.2,
-        markersize=7,
-        color=color,
-        label=solver,
-    )
+rects1 = ax.bar(x_pos - width/2, bgk_means, width, yerr=bgk_stds, capsize=4, color="#d62728", alpha=0.85, label="BGK")
+rects2 = ax.bar(x_pos + width/2, mrt_means, width, yerr=mrt_stds, capsize=4, color="#1f77b4", alpha=0.85, label="MRT")
 
-ax.axhline(target_it, color="gray", linestyle=":", linewidth=1.5,
-           label=f"Target completo ({target_it} iter)")
-ax.set_xlabel("Tempo di rilassamento $\\tau$")
-ax.set_ylabel("Iterazioni completate prima della divergenza")
-ax.set_title("Finestra di stabilità temporale su griglia $400 \\times 100$")
-ax.grid(True, linestyle="--", alpha=0.4)
-ax.legend(frameon=True)
+for r in rects1:
+    h = r.get_height()
+    ax.annotate(f"{h:.1f}", (r.get_x() + r.get_width()/2, h), xytext=(0, 4), textcoords="offset points", ha="center", fontsize=8.5, fontweight="bold")
+for r in rects2:
+    h = r.get_height()
+    ax.annotate(f"{h:.1f}", (r.get_x() + r.get_width()/2, h), xytext=(0, 4), textcoords="offset points", ha="center", fontsize=8.5, fontweight="bold")
+
+ax.set_xticks(x_pos)
+ax.set_xticklabels([r"$200 \times 50$", r"$400 \times 100$", r"$800 \times 200$"])
+ax.set_ylabel("Throughput medio (MLUPS)")
+ax.set_title("Confronto prestazioni computazionali: BGK vs MRT", fontsize=11, fontweight="bold")
+ax.set_ylim(0, max(bgk_means) * 1.2)
+ax.grid(True, axis="y", linestyle="--", alpha=0.5)
+ax.legend(loc="upper left")
 plt.tight_layout()
-plt.gca().invert_xaxis()
-plt.savefig("survival_iterations_vs_tau.png")
-plt.close()
+plt.savefig("mlups_comparison.png")
+plt.close(fig)
 
-# ==============================================================================
-# TABELLA LATEX PRONTA PER IL REPORT
-# ==============================================================================
-print("\n=== TABELLA LATEX GENERATA ===\n")
-print(r"\begin{table}[h]")
-print(r"\centering")
-print(rf"\caption{{Confronto quantitativo di stabilità ($\tau_{{\min}}$, $Re_{{\max}}$ su {target_it} iterazioni) e prestazioni (MLUPS) tra BGK e MRT al variare della risoluzione.}}")
-print(r"\begin{tabular}{lccccccc}")
-print(r"\hline")
-print(
-    r"Griglia ($L_x \times L_y$) & $D$ & $\tau_{\min}^{\text{BGK}}$ & $Re_{\max}^{\text{BGK}}$ & $\tau_{\min}^{\text{MRT}}$ & $Re_{\max}^{\text{MRT}}$ & $\text{MLUPS}_{\text{BGK}}$ & $\text{MLUPS}_{\text{MRT}}$ \\")
-print(r"\hline")
-
-for (lx, ly, D), grp in tau_min_df.groupby(["lx", "ly", "D"]):
-    bgk_sub = grp[grp["solver"] == "BGK"]
-    mrt_sub = grp[grp["solver"] == "MRT"]
-
-    bgk_tau = f"{bgk_sub.iloc[0]['tau_min']:.4f}" if not bgk_sub.empty else "--"
-    bgk_re = f"{int(bgk_sub.iloc[0]['Re_max'])}" if not bgk_sub.empty else "--"
-    bgk_mlups = f"{bgk_sub.iloc[0]['avg_mlups']:.1f}" if not bgk_sub.empty else "--"
-
-    mrt_tau = f"{mrt_sub.iloc[0]['tau_min']:.4f}" if not mrt_sub.empty else "--"
-    mrt_re = f"{int(mrt_sub.iloc[0]['Re_max'])}" if not mrt_sub.empty else "--"
-    mrt_mlups = f"{mrt_sub.iloc[0]['avg_mlups']:.1f}" if not mrt_sub.empty else "--"
-
-    print(
-        f"${lx} \\times {ly}$ & {D} & "
-        f"{bgk_tau} & {bgk_re} & "
-        f"{mrt_tau} & {mrt_re} & "
-        f"{bgk_mlups} & {mrt_mlups} \\\\"
-    )
-
-print(r"\hline")
-print(r"\end{tabular}")
-print(r"\end{table}")
-print("\nGrafici salvati: tau_min_vs_resolution.png, survival_iterations_vs_tau.png")
+print("Tutti i 5 grafici sono stati generati con successo!")
