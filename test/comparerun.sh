@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # === CONFIGURAZIONE ===
-BIN_BGK="../build/bgk-build-acpp/run/bgk2dSYCL"
-BIN_MRT="../build/mrt-build-acpp/run/bgk2dSYCL"
+BIN_BGK="../build/bgk-build-dpcpp/run/bgk2dSYCL"
+BIN_MRT="../build/mrt-build-dpcpp/run/bgk2dSYCL"
 INPUT_FILE="bgk.input"
 CSV_OUT="results_sweep.csv"
 

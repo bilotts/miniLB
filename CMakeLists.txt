@@ -12,12 +12,13 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(mdspan)
 
 # Fetch fmt for I/O
+# Workaround: icpx (LLVM recente) rifiuta il consteval di fmt in C++20
 FetchContent_Declare(
   fmt
   GIT_REPOSITORY https://github.com/fmtlib/fmt
-  GIT_TAG e69e5f977d458f2650bb346dadf2ad30c5320281) # 10.2.1
+  GIT_TAG 11.0.2)
 FetchContent_MakeAvailable(fmt)
-
+set_target_properties(fmt PROPERTIES CXX_STANDARD 17)
 # FetchContent for frozen
 FetchContent_Declare(
   frozen

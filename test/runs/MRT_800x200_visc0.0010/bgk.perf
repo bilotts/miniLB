@@ -1,0 +1,33 @@
+#--------------------------------
+# Run info 
+800 200
+#--------------------------------
+# Time for section 
+ # init   time   2.550259e-01   2.578125e-01
+ # loop   time   2.225836e+00   2.226562e+00
+ # coll   time   1.023436e-09   1.023438e+00
+ # move   time   0.000000e+00   0.000000e+00
+ # bc     time   3.984375e-10   3.984375e-01
+ # I/O    time   0.000000e+00   0.000000e+00
+ # diagno time   5.877854e-01   6.093750e-01
+ # Obst   time   8.593750e-11   8.593750e-02
+ # Check        1.638050e+00
+#--------------------------------
+# Ratio per section (loop)
+ # Ratio I/O    0.000   0.000
+ # Ratio BC     0.000   0.179
+ # Ratio Coll   0.000   0.460
+ # Ratio Diag.  0.264   0.274
+ # Ratio Move   0.000   0.000
+ # Ratio Obs    0.000   0.039
+#--------------------------------
+# Derived (global) metrics 
+ # Mlups         1437.192960
+ # coll   Flop  4.064738e+14 MFlops
+ # coll   BW    2.251240e+14 GB/s
+ # move   BW  inf            GB/s
+#--------------------------------
+# Memory (task 0) metrics 
+ # Memory (start,stop)      0.000000       0.000000 MB
+     10.986328
+#--------------------------------

@@ -8,7 +8,7 @@ namespace bgk {
 #ifndef SYCL_DISABLE_CPU_DEVICE
 static constexpr auto cpu_selector = sycl::cpu_selector_v;
 #else
-static constexpr auto cpu_selector = sycl::host_selector{};
+static constexpr auto cpu_selector = sycl::default_selector_v;
 
 #endif
 

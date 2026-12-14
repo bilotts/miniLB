@@ -11,9 +11,13 @@ static inline constexpr char format_1002[sizeof("{:14.6e} {:14.6e} {:14.6e} {:14
 
 void prof_j(storage &bgk_storage, const int itime, const int icoord) {
     // Variables
-    std::vector<real_kinds::mykind> u(bgk_storage.m + 1);
-    std::vector<real_kinds::mykind> v(bgk_storage.m + 1);
-    std::vector<real_kinds::mykind> den(bgk_storage.m + 1);
+  	auto &q = *bgk_storage.host_q;
+	using usm_alloc = sycl::usm_allocator<real_kinds::mykind, sycl::usm::alloc::shared>;
+        usm_alloc alloc(q);
+        std::vector<real_kinds::mykind, usm_alloc> u(bgk_storage.m + 1, alloc);
+        std::vector<real_kinds::mykind, usm_alloc> v(bgk_storage.m + 1, alloc);
+        std::vector<real_kinds::mykind, usm_alloc> den(bgk_storage.m + 1, alloc);
+	
     real_kinds::mykind cte1;
 
     // Set cte1 based on NOSHIFT
@@ -23,7 +27,6 @@ void prof_j(storage &bgk_storage, const int itime, const int icoord) {
     cte1 = storage::uno;
 #endif
 
-    auto &q = *bgk_storage.host_q;
     // for (int j = 0; j < bgk_storage.m; ++j) {
     //     den[j] = (bgk_storage.a01_host(icoord,j) + bgk_storage.a03_host(icoord,j) + bgk_storage.a05_host(icoord,j) +
     //               bgk_storage.a08_host(icoord,j) + bgk_storage.a10_host(icoord,j) + bgk_storage.a12_host(icoord,j) +

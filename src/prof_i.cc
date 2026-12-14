@@ -10,10 +10,14 @@ static inline constexpr char format_1002[sizeof("{:14.6e} {:14.6e} {:14.6e} {:14
 static inline constexpr char format_1005[sizeof("# t={:7d}\n")] = "# t={:7d}\n";
 
 void prof_i(storage &bgk_storage, const int itime, const int jcoord) {
-    std::vector<real_kinds::mykind> u(bgk_storage.l + 1);
-    std::vector<real_kinds::mykind> v(bgk_storage.l + 1);
-    std::vector<real_kinds::mykind> den(bgk_storage.l + 1);
-    real_kinds::mykind cte1;
+
+	auto &q = *bgk_storage.host_q;
+	using usm_alloc = sycl::usm_allocator<real_kinds::mykind, sycl::usm::alloc::shared>;
+	usm_alloc alloc(q);
+	std::vector<real_kinds::mykind, usm_alloc> u(bgk_storage.l + 1, alloc);
+        std::vector<real_kinds::mykind, usm_alloc> v(bgk_storage.l + 1, alloc);
+        std::vector<real_kinds::mykind, usm_alloc> den(bgk_storage.l + 1, alloc);
+	real_kinds::mykind cte1;
 
 // Set cte1 based on NOSHIFT
 #ifdef NOSHIFT
@@ -24,7 +28,6 @@ void prof_i(storage &bgk_storage, const int itime, const int jcoord) {
 
     // Density calculation
     bgk_storage.dev_q->wait();
-    auto &q = *bgk_storage.host_q;
     
     // for(int i = 1; i <= bgk_storage.l; ++i) {
     //     den[i] = (bgk_storage.a01_host(i,jcoord) + bgk_storage.a03_host(i,jcoord) + bgk_storage.a05_host(i,jcoord) +
