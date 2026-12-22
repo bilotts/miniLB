@@ -16,3 +16,9 @@ fortran/RUN/*.x
 
 benchmark/
 .bgk2d_venv/
+
+# docs (keep only PDF and LaTeX source)
+docs/*
+!docs/*.pdf
+!docs/*.tex
+!docs/*.bib

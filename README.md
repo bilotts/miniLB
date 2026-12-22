@@ -1,6 +1,6 @@
 # miniLB
 
-[Current Work](docs/DocMiniLB.pdf)
+[Current Work](docs/main.pdf)
 
 miniLB is 2D Lattice Botlzmann SYCL mini-app, written in SYCL.
 The original FORTRAN code can be found under the [fortran](/fortran/) folder.

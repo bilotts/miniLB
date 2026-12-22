@@ -1,0 +1,564 @@
+\documentclass[11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[italian]{babel}
+
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[table]{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{pifont}
+\usepackage{pdflscape}
+\usepackage{url}
+\usepackage{csquotes}
+
+\usepackage[
+    backend=biber,
+    style=numeric,
+    sorting=none,
+    doi=true,
+    url=true
+]{biblatex}
+
+\addbibresource{bibliografia.bib}
+
+\usepackage[
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+]{hyperref}
+
+\DeclareCiteCommand{\cite}
+  {\usebibmacro{prenote}}
+  {\iffieldundef{url}
+     {\iffieldundef{doi}
+        {\mkbibbrackets{\printfield{labelnumber}}}
+        {\href{https://doi.org/\thefield{doi}}{\mkbibbrackets{\printfield{labelnumber}}}}}
+     {\href{\thefield{url}}{\mkbibbrackets{\printfield{labelnumber}}}}}
+  {\multicitedelim}
+  {\usebibmacro{postnote}}
+
+\newcommand{\cmark}{\textcolor{green!50!black}{\ding{51}}}
+\newcommand{\pmark}{\textcolor{orange!90!black}{\ding{51}}}
+\newcommand{\xmark}{\textcolor{red!70!black}{\ding{55}}}
+\newcommand{\todo}[1]{\textcolor{red}{[\textbf{DA COMPLETARE:} #1]}}
+
+\title{Lattice Boltzmann Matriciale}
+\author{Antonio Bilotta}
+\date{Novembre 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduzione}
+
+Il metodo Lattice Boltzmann, nella sua formulazione più semplice, usa il modello di collisione BGK, detto anche SRT (\textit{Single Relaxation Time}, tempo di rilassamento singolo). In questo documento si fa riferimento al reticolo D2Q9.
+\\
+La collisione BGK è puramente elementwise, quindi non si presta direttamente all'uso di unità matriciali come Tensor Core o XMX. Riscritta nello spazio dei momenti (MRT), diventa invece possibile.
+
+\paragraph{Stato di avanzamento.} Il lavoro comprende: \\
+(i) l'estensione di \texttt{miniLB} da BGK a MRT, con collisione eseguita \emph{per nodo} (un work-item per nodo, senza unità matriciali); \\
+(ii) la correzione di un problema di coalescenza degli accessi in memoria; \\
+(iii) uno studio di stabilità e prestazioni BGK/MRT in singola e doppia precisione su \textbf{NVIDIA GeForce GTX 1660 SUPER} (senza unità matriciali); \\
+(iv) l'implementazione e la misura dello schema ibrido \textbf{MRT-GEMM (\texttt{sm\_70})} su Tensor Core (\textit{Scalar Tail} $8+1$, \texttt{fp16} in ingresso e \texttt{fp32} in accumulo) su \textbf{NVIDIA V100}, confrontato con BGK e MRT scalare in FP32 e FP64. \\
+
+\newpage
+\section{State of the Art}
+\begin{table}[htbp]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.3}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|
+  >{\bfseries\raggedright\arraybackslash}p{1.8cm}|
+  >{\raggedright\arraybackslash}p{1.9cm}|
+  >{\raggedright\arraybackslash}p{2.4cm}|
+  >{\raggedright\arraybackslash}p{2.6cm}|
+  >{\raggedright\arraybackslash}p{2.3cm}|
+  >{\raggedright\arraybackslash}p{2.5cm}|}
+\hline
+\textbf{Framework} & \textbf{Metodo} & \textbf{GPU} &
+\textbf{BGK / MRT e costo} & \textbf{Tensor Core} & \textbf{MPI} \\
+\hline
+
+waLBerla~\cite{Bauer2021_waLBerla} &
+LBM (code generation: \texttt{lbmpy}, \texttt{pystencils}~\cite{Bauer2020_lbmpy}) &
+\cmark{} CUDA e HIP via code-generation~\cite{Holzer2021_waLBerlaGPU} &
+\cmark{} BGK, MRT, Cumulanti. MRT vs BGK: costo trascurabile su GPU (\textit{memory-bound})~\cite{Bauer2020_lbmpy,Holzer2021_waLBerlaGPU} &
+\xmark{} Aritmetica scalare/vettoriale FP32/FP64 &
+\cmark{} MPI + CUDA-aware, scaling fino a migliaia di GPU~\cite{Holzer2021_waLBerlaGPU} \\
+\hline
+
+OpenLB~\cite{Krause2021_OpenLB} &
+LBM (C++ template meta-programming) &
+\cmark{} CUDA; supporto preliminare SYCL/Intel GPU~\cite{Kummerlander2023_OpenLBGPU} &
+\cmark{} BGK, MRT, RLB, Cumulanti. MRT vs BGK: overhead minimo su GPU (\textit{memory-bound})~\cite{Kummerlander2023_OpenLBGPU} &
+\xmark{} SIMD su CPU (AVX2/AVX-512); core standard su GPU &
+\cmark{} MPI + OpenMP + GPU, decomposizione a cuboidi~\cite{Krause2021_OpenLB,Kummerlander2023_OpenLBGPU} \\
+\hline
+
+Palabos~\cite{Latt2021_Palabos} &
+LBM (C++ orientato agli oggetti / data-oriented) &
+\cmark{} C++17 \texttt{stdpar} (\texttt{nvc++}), multi-GPU~\cite{Latt2026_PalabosGPU} &
+\cmark{} BGK, MRT, RLB, TRT. Porting GPU tramite algoritmi paralleli standard~\cite{Latt2026_PalabosGPU} &
+\xmark{} Core FP32/FP64 via \texttt{stdpar}~\cite{Latt2026_PalabosGPU} &
+\cmark{} MPI nativo CPU e multi-GPU (GPU-aware)~\cite{Latt2026_PalabosGPU} \\
+\hline
+
+OpenFOAM &
+FVM; nessun LBM nativo &
+\pmark{} Parziale: offload solutori lineari (PETSc, Ginkgo, AmgX)~\cite{Anzt2022_OGL,OpenFOAM_GPU_Overview} &
+\xmark{} Non applicabile (discretizzazione FVM) &
+\xmark{} Solo indirettamente via librerie esterne (cuSPARSE/AmgX) &
+\cmark{} MPI standard (\texttt{decomposePar}); colli di bottiglia su larga scala ($>10\text{k}$ core)~\cite{OpenFOAM_GPU_Overview} \\
+\hline
+\end{tabular}%
+}
+\end{table}
+
+\noindent
+I riferimenti principali su cui si basa questo confronto includono:
+\begin{itemize}
+    \item la formulazione originale del modello MRT~\cite{dHumieres2002_MRT};
+    \item l'analisi dell'accuratezza in precisione ridotta con traslazione delle popolazioni ($f_i - w_i$)~\cite{Lehmann2022_AccuracyLBM};
+    \item la mappatura recente della collisione LBM in forma GEMM su Tensor Core~\cite{Rott2026_TC_LBM};
+    \item la specifica ufficiale dell'estensione SYCL \texttt{joint\_matrix}~\cite{Intel_joint_matrix_spec}.
+\end{itemize}
+
+\newpage
+\section{Architettura Attuale}
+
+\subsection{BGK}
+
+$f_i(\mathbf{x},t)$ è la popolazione di particelle nel nodo $\mathbf{x}$ al tempo $t$ con velocità discreta $\mathbf{c}_i$, per $i \in \{0,\dots,8\}$.
+\\
+In BGK il parametro $\tau$ è il tempo di rilassamento e $1/\tau$ è la frazione di distanza dall'equilibrio recuperata a ogni passo. La popolazione post-collisione $f_i^*$ è
+\begin{equation}
+f_i^* = f_i - \frac{1}{\tau}\left(f_i - f_i^{eq}\right)
+\end{equation}
+Ad esempio, se $\tau = 1$ si ha $f_i^* = f_i^{eq}$, cioè rilassamento istantaneo.
+\\
+Streaming:
+\begin{equation}
+f_i(\mathbf{x}+\mathbf{c}_i\Delta t,\, t+\Delta t) = f_i^*(\mathbf{x},t)
+\end{equation}
+\\
+Viscosità cinematica, con $c_s^2 = 1/3$ e vincolo $\tau > 1/2$:
+\begin{equation}
+\nu = c_s^2\left(\tau - \tfrac{1}{2}\right)\Delta t
+\end{equation}
+
+\subsection{MRT (Multiple Relaxation Times)}
+
+Le popolazioni $f_i$ non hanno un significato fisico singolo; alcune loro combinazioni lineari sì: densità, quantità di moto, energia, sforzi. L'MRT cambia base con una matrice $M$ invertibile, rilassa ogni momento con il proprio tasso e torna alle popolazioni. Lo streaming resta identico a BGK.
+\\
+Le popolazioni di un nodo formano il vettore colonna
+\begin{equation}
+\mathbf{f}(\mathbf{x},t) =
+\begin{pmatrix}
+f_0 \\ f_1 \\ f_2 \\ f_3 \\ f_4 \\ f_5 \\ f_6 \\ f_7 \\ f_8
+\end{pmatrix}
+\end{equation}
+
+Passaggio ai momenti e collisione:
+\begin{align}
+\mathbf{m} &= M\,\mathbf{f}, \qquad \mathbf{m}^{eq} = M\,\mathbf{f}^{eq}\\
+\mathbf{m}^* &= \mathbf{m} - S\left(\mathbf{m} - \mathbf{m}^{eq}\right),
+\qquad S = \mathrm{diag}(s_0,\dots,s_8)\\
+\mathbf{f}^* &= M^{-1}\mathbf{m}^*
+\end{align}
+\\
+$M$ è una matrice in cui in ogni riga ci sono $9$ numeri; queste combinazioni moltiplicate per il vettore delle popolazioni danno come risultato 9 momenti:
+\begin{equation}
+\mathbf{m} = M\,\mathbf{f} =
+\begin{pmatrix}
+\rho \\ e \\ \varepsilon \\ j_x \\ q_x \\ j_y \\ q_y \\ p_{xx} \\ p_{xy}
+\end{pmatrix}
+\end{equation}
+dove $\rho$ è la densità, $e$ l'energia, $\varepsilon$ un momento di ordine alto,
+$j_x, j_y$ la quantità di moto, $q_x, q_y$ i flussi di energia e
+$p_{xx}, p_{xy}$ le componenti del tensore degli sforzi.
+\\
+Quindi otteniamo che:
+\begin{equation}
+\mathbf{f}^* = \mathbf{f} - M^{-1}SM(\mathbf{f}-\mathbf{f}^{eq})
+\end{equation}
+BGK è una specializzazione di MRT dove $S = \frac{1}{\tau} I$.
+
+\subsection{Matrice $M$ e precisione}
+
+Con la matrice di d'Humières gli elementi di $M$ sono interi piccoli ($0,\pm1,\pm2,\pm4$), esattamente rappresentabili anche nei formati ridotti (\texttt{tf32}, \texttt{fp16}, \texttt{bf16}). Le righe di $M$ sono ortogonali, quindi
+\begin{equation}
+M^{-1} = M^{T} D^{-1}, \qquad D = M M^{T} = \mathrm{diag}(9,36,36,6,12,6,12,4,4)
+\end{equation}
+L'inversa contiene frazioni; per mantenere esatti gli operandi costanti il secondo prodotto si esegue con $M^{T}$ e la scala $D^{-1}$ si applica in \texttt{fp32} nella fase elementwise. Gli operandi dinamici (le popolazioni) sono invece arrotondati al formato ridotto: per non perdere le piccole perturbazioni si lavora sulle popolazioni shiftate $f_i - w_i$, con $w_i$ pesi del reticolo.
+
+\section{Passaggio a MRT (in node)}
+\begin{itemize}
+    \item Estensione del solver \texttt{miniLB} dall'operatore \textbf{BGK} (\textit{Single-Relaxation-Time}) al modello \textbf{MRT} (\textit{Multiple-Relaxation-Time}, D2Q9) per garantire stabilità numerica ad alti numeri di Reynolds.
+    \item Verifica della \textbf{congruenza fisica e numerica} tra la prima implementazione BGK e la seconda versione MRT.
+    \item Risoluzione di criticità architetturali preesistenti (in particolare il \textbf{bug di coalescenza} negli accessi in memoria) e preparazione dell'accelerazione hardware su \textbf{Intel Max 1100 (XMX)}.
+\end{itemize}
+
+\subsection{Attività svolte e soluzioni tecniche}
+\begin{itemize}
+    \item \textbf{Problema rilevato:} Nel codice originale l'indicizzazione globale e la mappatura dell'\texttt{nd\_range} SYCL non erano allineate alla dimensione contigua del dominio in memoria (layout SoA), generando accessi non coalescenti tra work-item adiacenti dello stesso sub-group e transazioni di cache ridondanti.
+    \item \textbf{Soluzione:} Riallineamento della mappatura degli indici $(x, y)$ all'interno del kernel e gestione corretta dell'offset dei \textit{ghost layer}, garantendo che thread adiacenti del sub-group leggano e scrivano indirizzi di memoria contigui.
+    \item \textbf{Impatto:} Riduzione della latenza di accesso in memoria globale (HBM2e / DRAM) e pieno sfruttamento della banda passante.
+\end{itemize}
+
+\subsection{Validazione Fisica}
+
+\textbf{Validazione rispetto al riferimento BGK (\texttt{BGK} $\rightarrow$ \texttt{MRT}):} La correttezza fisica e numerica dell'implementazione ottimizzata \textbf{MRT} è stata verificata direttamente rispetto alla versione originale \textbf{BGK} di \texttt{miniLB} (già validata) nei regimi laminari condivisi, confrontando punto-punto i campi macroscopici ($\rho, u_x, u_y$) e le distribuzioni $f_i$. I risultati coincidono entro la tolleranza della precisione \texttt{float}, confermando che il nuovo operatore di collisione \textit{MRT} e il fix sulla coalescenza preservano integralmente la fisica simulata.
+
+\vspace{6pt}
+\noindent\textbf{BGK}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/bgk_xy.png}
+        \caption{(a) Campo di velocità}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/bgk_om.png}
+        \caption{(b) Vorticità}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/bgk_visc.png}
+        \caption{(c) Viscosità}
+    \end{minipage}
+    \caption{Confronto dei campi macroscopici ottenuti con il solver BGK di riferimento.}
+    \label{fig:bgk_results}
+\end{figure}
+
+\noindent\textbf{MRT}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/mrt_xy.png}
+        \caption{(a) Campo di velocità}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/mrt_om.png}
+        \caption{(b) Vorticità}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{comparison_grandezze/mrt_visc.png}
+        \caption{(c) Viscosità}
+    \end{minipage}
+    \caption{Campi macroscopici ottenuti con il solver MRT.}
+    \label{fig:mrt_results}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.5\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{ldc.png}
+        \caption{MRT -- Lid Driven Cavity}
+    \end{minipage}
+\end{figure}
+
+\section{Analisi di stabilità numerica}
+
+A parità di risoluzione di griglia ($400 \times 100$), diametro del cilindro ($D = 32$ nodi) e numero di Reynolds effettivo ($Re = \frac{U_0 D}{\nu} = 1280$, corrispondente a $\nu = 0.0025$ e $\tau = 0.5075$), l'operatore di collisione MRT estende significativamente la finestra di stabilità temporale rispetto al modello BGK: mentre BGK diverge già intorno alle $5000$ iterazioni a causa dell'amplificazione dei modi spuri a scacchiera, MRT mantiene una scia di Von Kármán fisicamente coerente fino a circa $8000$ iterazioni prima del raggiungimento del limite di risoluzione del reticolo.
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{superioritanumerica/bgk4.png}
+        \caption{BGK -- $N=4$ step}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{superioritanumerica/bgk5.png}
+        \caption{BGK -- $N=5$ step}
+    \end{minipage}
+    \label{fig:bgk_vks_results}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{superioritanumerica/mrt8.png}
+        \caption{MRT -- $N=8$ step}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{superioritanumerica/mrt9.png}
+        \caption{MRT -- $N=9$ step}
+    \end{minipage}
+    \label{fig:mrt_vks_results}
+\end{figure}
+
+\subsection{Metodologia dello sweep parametrico}
+
+Per quantificare in modo sistematico il guadagno di stabilità e il relativo costo computazionale su architettura GPU, è stato condotto uno \textit{sweep} parametrico automatizzato sul benchmark della scia di Von Kármán confrontando le implementazioni \textbf{BGK} e \textbf{MRT} (kernel \texttt{FUSED}, singola precisione \texttt{SINGLE}) a parità di geometria dell'ostacolo ($R = 16$, diametro $D = 32$ nodi) e velocità di ingresso ($U_0 = 0.1$, corrispondente a un numero di Mach $Ma = U_0 / c_s \approx 0.173$).
+
+L'esperimento ha esplorato due dimensioni:
+\begin{itemize}
+    \item \textbf{Risoluzione del dominio e rapporto di bloccaggio ($D/L_y$):} tre griglie computazionali di dimensioni $200 \times 50$ (bloccaggio $64\%$), $400 \times 100$ (bloccaggio $32\%$) e $800 \times 200$ (bloccaggio $16\%$).
+    \item \textbf{Regime viscoso ($\tau$ e $Re$):} valori decrescenti della viscosità cinematica $\nu \in [0.0200,\, 0.0005]$ ($\tau \in [0.5600,\, 0.5015]$), corrispondenti a numeri di Reynolds compresi tra $Re = 160$ e $Re = 6400$.
+\end{itemize}
+Ogni simulazione è stata eseguita con un orizzonte massimo di $20\,000$ iterazioni su GPU, monitorando periodicamente l'insorgere di instabilità numeriche (\texttt{NaN}) o il superamento della soglia di incomprimibilità ($Ma > 0.5$) e registrando il throughput effettivo in \textbf{MLUPS} (\textit{Million Lattice Updates Per Second}) sul ciclo di calcolo a regime.
+
+\subsection{Analisi della stabilità numerica}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumerica/survival_iterations_vs_tau_400x100.png}
+    \caption{Finestra di stabilità temporale su griglia $400 \times 100$ al decrescere del tempo di rilassamento $\tau$ (ovvero al crescere del numero di Reynolds $Re$). I marker pieni indicano simulazioni giunte a completamento senza divergenza; i marker vuoti indicano l'arresto per divergenza.}
+    \label{fig:survival_tau}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumerica/survival_iterations_vs_tau_800x200.png}
+    \caption{Finestra di stabilità temporale su griglia $800 \times 200$ al decrescere del tempo di rilassamento $\tau$ (ovvero al crescere del numero di Reynolds $Re$).}
+    \label{fig:survival_tau2}
+\end{figure}
+
+\begin{itemize}
+    \item Per $\tau \ge 0.530$ ($Re \le 320$), entrambi i solver completano regolarmente tutte le $20\,000$ iterazioni senza divergere su entrambe le risoluzioni ($400 \times 100$ e $800 \times 200$).
+    \item Al di sotto di $\tau = 0.530$ si entra nel \textbf{regime sottocritico}: la curva \textbf{MRT} si mantiene sistematicamente al di sopra della curva \textbf{BGK}. Su griglia $400 \times 100$, MRT estende la sopravvivenza del $+6\%$ fino al $+50\%$ di iterazioni utili prima della divergenza; su griglia $800 \times 200$, MRT mantiene la stabilità continua fino a $\tau = 0.5075$ ($Re = 1280$) e completa tra $15\,000$ e $20\,000$ iterazioni anche nei regimi più estremi ($\tau \le 0.5045$), laddove BGK collassa già intorno alle $3000$--$3500$ iterazioni.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumerica/re_max_vs_resolution.png}
+    \caption{Numero di Reynolds massimo stabile con continuità ($Re_{\max}$) al variare del dominio computazionale.}
+    \label{fig:tau_min_res}
+\end{figure}
+
+La Figura~\ref{fig:tau_min_res} risponde alla domanda complementare: \emph{qual è il numero di Reynolds massimo $Re_{\max}$ (corrispondente alla viscosità minima $\nu_{\min}$ e al tempo di rilassamento minimo $\tau_{\min}$) che ciascun solver riesce a simulare fino al completamento di tutte le $20\,000$ iterazioni senza mai divergere?}
+\begin{itemize}
+    \item \textbf{Griglia $200 \times 50$ (bloccaggio $64\%$):} nessun punto raggiunge il completamento, poiché l'eccessivo confinamento del canale fa accelerare il flusso oltre il limite di comprimibilità ($Ma > 0.5$) entro le prime $1000$ iterazioni a qualunque viscosità.
+    \item \textbf{Griglia $400 \times 100$ (bloccaggio $32\%$):} sia BGK sia MRT completano l'intera simulazione fino a $\tau_{\min} - 0.5 = 3 \times 10^{-2}$ ($\tau_{\min} = 0.530$, $Re_{\max} = 320$).
+    \item \textbf{Griglia $800 \times 200$ (bloccaggio $16\%$):} ampliando il dominio e riducendo l'effetto di bloccaggio, \textbf{BGK} si ferma a $\tau_{\min} - 0.5 = 1.5 \times 10^{-2}$ ($\tau_{\min} = 0.515$, $Re_{\max} = 640$; al punto $\tau = 0.5075$ tocca le $20\,000$ iterazioni ma supera la soglia di Mach al controllo finale, risultando divergente dopo l'instabilità intermedia a $\tau = 0.5105$), mentre \textbf{MRT} rimane continuamente stabile fino a $\tau_{\min} - 0.5 = 7.5 \times 10^{-3}$ ($\tau_{\min} = 0.5075$), raggiungendo \textbf{$Re_{\max} = 1280$}. Ciò corrisponde a un guadagno netto di un fattore $\mathbf{2\times}$ ($+100\%$) sul numero di Reynolds massimo simulabile con continuità senza introdurre viscosità artificiale.
+\end{itemize}
+
+\paragraph{Perché BGK decade.}
+In BGK tutti i modi rilassano con un unico tasso $1/\tau$: per $\tau \to 0.5$ ($1/\tau \to 2$) i modi non idrodinamici (\textit{ghost modes}, come energia e flussi di energia) sono quasi non smorzati. Le riflessioni sul bordo discretizzato del cilindro innescano oscillazioni a scacchiera che crescono fino a violare il limite di Mach ($Ma > 0.5$) o a produrre \texttt{NaN}. In MRT il disaccoppiamento dei tassi $s_k$ permette di mantenere la viscosità fisica bassa ($s_7 = s_8 = 1/\tau$) smorzando selettivamente i modi non fisici; si tratta di dissipazione numerica mirata sui soli modi non idrodinamici. A $Re$ elevati il regime è quello di una scia instazionaria bidimensionale ad alto numero di Reynolds, con filamenti di vorticità sottili e gradienti ripidi; in 2D non si ha turbolenza in senso fisico.
+
+\subsection{Prestazioni su GPU (FP32)}
+
+L'intera campagna di test è stata eseguita su una GPU discreta \textbf{NVIDIA GeForce GTX 1660 SUPER} (architettura Turing, Compute Capability 7.5, $6\text{ GB}$ GDDR6 con banda passante teorica di $336\text{ GB/s}$). Il codice SYCL di \texttt{miniLB} è stato compilato mediante \textbf{AdaptiveCpp} utilizzando il flusso \texttt{generic} (Single-Source Compiler Pass) appoggiato al backend CUDA 12.8. Il riallineamento della coalescenza degli accessi in memoria (layout SoA) implementato nella fase precedente ha permesso di sfruttare efficacemente la banda passante della memoria GDDR6 della scheda senza penalità dovute a transazioni non allineate.
+
+\subsubsection{Confronto di Prestazioni su GPU (Single precision)}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumerica/mlups_comparison.png}
+    \caption{Confronto del throughput computazionale medio (MLUPS) e deviazione standard tra BGK e MRT sulle run convergenti (griglie $400 \times 100$ e $800 \times 200$) su NVIDIA GeForce GTX 1660 SUPER.}
+    \label{fig:mlups_comp}
+\end{figure}
+
+La Figura~\ref{fig:mlups_comp} quantifica le prestazioni reali rilevate sulla \textbf{NVIDIA GeForce GTX 1660 SUPER} sulle sole simulazioni arrivate a completamento senza divergenza (escludendo la griglia $200 \times 50$, dove nessuna run completa le $20\,000$ iterazioni):
+
+\begin{itemize}
+    \item \textbf{Scaling con la dimensione del reticolo:} passando da $40\,000$ nodi ($400\times100$) a $160\,000$ nodi ($800\times200$) il throughput medio a regime sale da $182.7$ a $582.5$~MLUPS per BGK ($+219\%$) e da $158.6$ a $441.5$~MLUPS per MRT ($+178\%$). Su $400\times100$ il numero di nodi non satura ancora pienamente gli Streaming Multiprocessor della GPU.
+    \item \textbf{Utilizzo della banda:} considerando $72$~byte/cella ($9$ letture e $9$ scritture da $4$~byte), a $800\times200$ il throughput di $582.5$~MLUPS (BGK) corrisponde a una banda effettiva di circa $41.9\text{ GB/s}$ ($\sim 12.5\%$ dei $336\text{ GB/s}$ teorici della GDDR6), mentre $441.5$~MLUPS (MRT) corrispondono a circa $31.8\text{ GB/s}$ ($\sim 9.5\%$). Su questa dimensione di griglia le prestazioni sono ancora influenzate dalla latenza di lancio e dalla dimensione contenuta del dominio rispetto alla capacità della GPU.
+    \item \textbf{Overhead aritmetico di MRT:} confrontando i due solver a parità di durata ($20\,000$ iterazioni complete), MRT registra un throughput inferiore del $13.2\%$ su griglia $400\times100$ ($158.6$ contro $182.7$~MLUPS) e del $24.2\%$ su griglia $800\times200$ ($441.5$ contro $582.5$~MLUPS). Tale differenza riflette il maggior carico computazionale per nodo dovuto alle due moltiplicazioni matrice-vettore ($M\mathbf{f}$ e $M^{-1}\mathbf{m}^*$) eseguite sulle ALU scalari FP32, ed è esattamente il collo di bottiglia che lo schema matriciale XMX descritto nella Sezione~\ref{sec:xmx} mira ad abbattere.
+\end{itemize}
+
+\subsection{Double precision (FP64)}
+
+Lo stesso \textit{sweep} è stato ripetuto in doppia precisione (\texttt{DOUBLE}) sulla stessa GPU, per valutare il contributo dell'arrotondamento. 
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumericadouble/survival_iterations_vs_tau_400x100.png}
+    \caption{Finestra di stabilità temporale in FP64 su griglia $400 \times 100$ ($D = 32$) al decrescere di $\tau$.}
+    \label{fig:survival_tau_double}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumericadouble/survival_iterations_vs_tau_800x200.png}
+    \caption{Finestra di stabilità temporale in FP64 su griglia $800 \times 200$ ($D = 32$, bloccaggio $16\%$) al decrescere di $\tau$.}
+    \label{fig:survival_tau2_double}
+\end{figure}
+
+Le Figure~\ref{fig:survival_tau_double} e \ref{fig:survival_tau2_double} mostrano che in FP64 la soglia di stabilità si sposta a $\tau$ più bassi per entrambi i solver, indicando un contributo dell'arrotondamento; il vantaggio relativo di MRT resta.
+\begin{itemize}
+    \item \textbf{Griglia $400 \times 100$:} in FP32 entrambi i solver divergevano già a $\tau = 0.515$; in FP64 BGK e MRT completano tutte le iterazioni fino a $\tau = 0.515$ ($Re = 640$). Scendendo, MRT resta stabile fino a $\tau = 0.5105$ ($Re = 914$) e raggiunge $\sim14\,000$ iterazioni a $\tau = 0.5075$; BGK diverge dopo $8000$ iterazioni a $\tau = 0.5105$ e dopo $5000$ a $\tau = 0.5075$.
+    \item \textbf{Griglia $800 \times 200$:} MRT completa tutte le $20\,000$ iterazioni su tutto l'intervallo esplorato, fino a $\tau = 0.5015$ ($Re = 6400$). BGK è stabile solo fino a $\tau = 0.5075$ ($Re = 1280$) e diverge dopo $3000$--$3500$ iterazioni per $\tau \le 0.5045$.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumericadouble/re_max_vs_resolution.png}
+    \caption{Numero di Reynolds massimo stabile con continuità ($Re_{\max}$) in FP64 al variare della risoluzione.}
+    \label{fig:tau_min_res_double}
+\end{figure}
+
+\begin{itemize}
+    \item \textbf{Griglia $200 \times 50$ ($64\%$):} come in FP32, nessun caso giunge a completamento ($Ma > 0.5$ per il confinamento).
+    \item \textbf{Griglia $400 \times 100$ ($32\%$):} BGK raggiunge $\tau_{\min} = 0.515$ ($Re_{\max} = 640$), MRT $\tau_{\min} = 0.5105$ ($Re_{\max} = 914$, $+42.8\%$).
+    \item \textbf{Griglia $800 \times 200$ ($16\%$):} BGK si arresta a $\tau_{\min} = 0.5075$ ($Re_{\max} = 1280$), MRT raggiunge il limite dello sweep, $\tau_{\min} = 0.5015$ ($Re_{\max} = 6400$): un fattore almeno $5\times$, limitato inferiormente dall'estremo dello sweep.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{superioritanumericadouble/mlups_comparison.png}
+    \caption{Throughput medio (MLUPS) e deviazione standard di BGK e MRT in FP64 sulle run convergenti (griglie $400 \times 100$ e $800 \times 200$), NVIDIA GeForce GTX 1660 SUPER.}
+    \label{fig:mlups_comp_double}
+\end{figure}
+
+\paragraph{Prestazioni in FP64.} Dalla Figura~\ref{fig:mlups_comp_double}:
+\begin{itemize}
+    \item \textbf{Calo rispetto a FP32:} raddoppiando l'occupazione in memoria a $144$~byte/cella e utilizzando le unità a doppia precisione, il throughput a $800\times200$ scende a $332.0$~MLUPS per BGK e $208.5$~MLUPS per MRT (rispetto a $582.5$ e $441.5$~MLUPS in FP32), con un rallentamento di un fattore $1.75\times$ per BGK e $2.12\times$ per MRT. Su $400\times100$ si osserva un andamento analogo ($146.6$~MLUPS per BGK e $111.8$~MLUPS per MRT).
+    \item \textbf{Costo di MRT:} sull'architettura Turing (GTX 1660 SUPER) il rapporto tra unità FP64 e FP32 è pari a $1:32$; di conseguenza il maggior numero di operazioni aritmetiche di MRT pesa maggiormente rispetto alla singola precisione, portando a un divario del $23.7\%$ su $400\times100$ e del $37.2\%$ su $800\times200$ rispetto a BGK. Le deviazioni standard ridotte ($\pm 3$--$16$~MLUPS) confermano la piena ripetibilità delle misure sulle run convergenti.
+\end{itemize}
+
+\section{NVIDIA V100 TPU}
+
+\subsection{Scalar Tail}
+Su architettura NVIDIA Volta (\texttt{sm\_70}), ogni sub-group (warp) di $N = 32$ work-item elabora congiuntamente una striscia orizzontale di $32$ nodi adiacenti lungo $x$. Permutando l'ordinamento delle popolazioni in ingresso in modo da isolare la popolazione centrale a riposo $f_0$ ($\mathbf{c}_0 = (0,0)$, peso $w_0 = 4/9$) come nona componente e lasciando il momento di taglio $p_{xy}$ come nono momento, il blocco $8 \times 8$ elaborato dai Tensor Core (\texttt{tile} $8 \times 32 \times 16$, \texttt{fp16} in ingresso, \texttt{fp32} in accumulo) gestisce esclusivamente le $8$ direzioni mobili ($f_1 \dots f_8$) e i primi $8$ momenti ($\rho, e, \varepsilon, j_x, q_x, j_y, q_y, p_{xx}$).
+
+Questa scelta massimizza la sparsit\`a della coda scalare: nella matrice di d'Humi\`eres, la colonna associata a $f_0$ presenta sei zeri su nove ($[1, -4, 4, 0, 0, 0, 0, 0, 0]^T$), riducendo l'aggiornamento \textit{rank-1} ai soli primi tre momenti isotropi ed evitando di convertire in \texttt{fp16} la componente pi\`u pesante della distribuzione. L'intero passo si articola in cinque fasi:
+
+\begin{enumerate}
+    \item \textbf{Caricamento coalescente e separazione di $f_0$ (Global Memory $\rightarrow$ SLM / Registri):} ogni work-item \texttt{lane} ($0 \dots 31$) legge dal layout \textit{Structure of Arrays} (SoA) le $9$ popolazioni del proprio nodo $(x, y)$. La popolazione centrale traslata $g_0 = f_0 - w_0$ viene trattenuta direttamente nei registri privati in \texttt{fp32}, mentre le $8$ popolazioni mobili ($g_1 \dots g_8$) vengono convertite in \texttt{fp16} e depositate nelle righe $0 \dots 7$ della colonna \texttt{slm\_F[0..7][lane]} (con padding a zero nelle righe $8 \dots 15$ per completare la dimensione di contrazione $K=16$). Segue una prima barriera di sub-group (\texttt{sycl::group\_barrier}).
+
+    \item \textbf{Prodotto diretto ai momenti ($\mathbf{M}_{\mathrm{bl}} = M \cdot F$):}
+    \begin{itemize}
+        \item \emph{Blocco matriciale $8 \times 8$ (Tensor Core):} tramite \texttt{joint\_matrix\_load}, il sub-group carica cooperativamente il blocco $8 \times 8$ relativo alle direzioni mobili di $M$ (paddato a $8 \times 16$) e le prime $8$ righe di \texttt{slm\_F} (paddate a $16 \times 32$). Una singola istruzione \texttt{joint\_matrix\_mad} calcola i primi $8$ momenti parziali per tutti i $32$ nodi, salvandoli tramite \texttt{joint\_matrix\_store} in \texttt{slm\_M[0..7][0..31]}. Segue una seconda barriera di sub-group.
+        \item \emph{Coda scalare $8+1$ (ALU in \texttt{fp32}):} i momenti $j_x, q_x, j_y, q_y, p_{xx}$ risultano gi\`a completi in \texttt{slm\_M[3..7][lane]}. Ciascun thread completa i primi tre momenti sommando il contributo di $g_0$ ($\rho = \tilde{\rho}_{\mathrm{TC}} + g_0$, $e = \tilde{e}_{\mathrm{TC}} - 4g_0$, $\varepsilon = \tilde{\varepsilon}_{\mathrm{TC}} + 4g_0$) e calcola direttamente il nono momento $p_{xy} = g_5 - g_6 + g_7 - g_8$ con sole quattro operazioni scalari.
+    \end{itemize}
+
+    \item \textbf{Rilassamento e riscalatura elementwise (in \texttt{fp32}):} nei registri privati, ogni work-item calcola i momenti di equilibrio $m_k^{\mathrm{eq}}$, esegue il rilassamento MRT e moltiplica per l'inversa della norma diagonale $D^{-1}$:
+    \[
+        \tilde{m}_k^{*} = d_k^{-1}\left[m_k - s_k\left(m_k - m_k^{\mathrm{eq}}\right)\right], \qquad k = 0, \dots, 8.
+    \]
+    I primi $8$ momenti riscalati $\tilde{m}_{0 \dots 7}^{*}$ vengono scritti in \texttt{slm\_M[0..7][lane]}, mentre $\tilde{m}_8^{*}$ ($\tilde{p}_{xy}^{*}$) rimane nei registri in \texttt{fp32}. Segue una terza barriera di sub-group.
+
+    \item \textbf{Prodotto inverso alle popolazioni ($F^{*} = M^{T} \cdot \tilde{\mathbf{M}}_{\mathrm{bl}}^{*}$):}
+    \begin{itemize}
+        \item \emph{Blocco matriciale $8 \times 8$ (Tensor Core):} il sub-group carica il blocco $8 \times 8$ di $M^{T}$ (paddato a $8 \times 16$) e le prime $8$ righe di \texttt{slm\_M}, calcola le $8$ popolazioni mobili parziali tramite \texttt{joint\_matrix\_mad} e le deposita in \texttt{slm\_F[0..7][0..31]}, seguito dalla quarta ed ultima barriera di sub-group.
+        \item \emph{Coda scalare $8+1$ (ALU in \texttt{fp32}):} le quattro popolazioni cardinali ($g_1^{*} \dots g_4^{*}$) sono gi\`a complete in \texttt{slm\_F[0..3][lane]}; ciascun thread aggiorna le sole quattro diagonali aggiungendo $\pm \tilde{m}_8^{*}$ ($g_{5,7}^{*} = \mathrm{slm\_F}_{4,6} + \tilde{m}_8^{*}$, $g_{6,8}^{*} = \mathrm{slm\_F}_{5,7} - \tilde{m}_8^{*}$) e ricostruisce la popolazione centrale in \texttt{fp32} tramite $g_0^{*} = \tilde{m}_0^{*} - 4\tilde{m}_1^{*} + 4\tilde{m}_2^{*}$.
+    \end{itemize}
+
+    \item \textbf{Ripristino dei pesi e Streaming (Registri $\rightarrow$ Global Memory):} ciascun work-item riaggiunge i pesi del reticolo ($f_i^{*} = g_i^{*} + w_i$) e scrive le $9$ popolazioni post-collisione nelle rispettive celle di destinazione $(x + c_{ix}, y + c_{iy})$ in memoria globale.
+\end{enumerate}
+
+\noindent
+Nota: immagini generate dall'IA per avere un quadro grafico della situazione matrici.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{immaginepercapire.jpeg}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{immaginepercapire2.jpeg}
+\end{figure}
+
+\section{Misurazioni su NVIDIA V100}
+
+In questa sezione vengono riportati i risultati dello \textit{sweep} parametrico eseguito su \textbf{NVIDIA V100} (architettura Volta, \texttt{sm\_70}), confrontando BGK, MRT scalare e la variante ibrida \textbf{MRT-GEMM (\texttt{sm\_70})} basata su Tensor Core (\texttt{joint\_matrix} con operandi \texttt{fp16} e accumulo \texttt{fp32}).
+
+\subsection{FP32}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100single/survival_iterations_vs_tau_400x100.png}
+    \caption{Stabilità numerica in FP32 su griglia $400 \times 100$ su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp32_400}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100single/survival_iterations_vs_tau_800x200.png}
+    \caption{Stabilità numerica in FP32 su griglia $800 \times 200$ su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp32_800}
+\end{figure}
+
+Le Figure~\ref{fig:v100_fp32_400} e \ref{fig:v100_fp32_800} mostrano che in FP32 tutti e tre i solver completano le $20\,000$ iterazioni per $\tau \ge 0.530$. Nel regime sottocritico:
+\begin{itemize}
+    \item Su $400 \times 100$, MRT mantiene il maggior numero di iterazioni prima della divergenza ($\sim 3000$--$8500$), mentre MRT-GEMM (\texttt{sm\_70}) segue un andamento intermedio tra MRT e BGK ($\sim 3000$--$7000$), e BGK decade per primo ($\sim 2000$--$8000$).
+    \item Su $800 \times 200$, MRT rimane stabilmente a $20\,000$ iterazioni fino a $\tau = 0.5075$ ($Re = 1280$) e tra $16\,000$ e $18\,500$ per $\tau \le 0.5045$. MRT-GEMM (\texttt{sm\_70}) mostra un calo isolato a $\tau = 0.515$ ($\sim 14\,000$ iterazioni), torna a completare $20\,000$ iterazioni a $\tau = 0.5105$ e per $\tau \le 0.5045$ sopravvive nettamente più a lungo di BGK ($\sim 8500$--$16\,500$ iterazioni contro $\sim 3000$--$3500$).
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100single/mlups_comparison.png}
+    \caption{Throughput medio (MLUPS) e deviazione standard in FP32 su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp32_mlups}
+\end{figure}
+
+Dalla Figura~\ref{fig:v100_fp32_mlups} emerge che lo schema su Tensor Core elimina l'overhead aritmetico della collisione MRT scalare: su $400 \times 100$ MRT-GEMM (\texttt{sm\_70}) raggiunge $920.5$~MLUPS (superando sia MRT a $886.6$~MLUPS, $+3.8\%$, sia BGK a $914.6$~MLUPS), mentre su $800 \times 200$ ottiene $2465.0$~MLUPS ($+2.4\%$ rispetto agli $2406.6$~MLUPS di MRT e sostanzialmente in linea con i $2482.4$~MLUPS di BGK, $-0.7\%$).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100single/re_max_vs_resolution.png}
+    \caption{Numero di Reynolds massimo stabile con continuità ($Re_{\max}$) in FP32 su NVIDIA V100 al variare della risoluzione.}
+    \label{fig:v100_fp32_remax}
+\end{figure}
+
+In Figura~\ref{fig:v100_fp32_remax}, la griglia $200 \times 50$ resta instabile per tutti i solver e su $400 \times 100$ tutti si fermano a $Re_{\max} = 320$. Su $800 \times 200$ MRT raggiunge $Re_{\max} = 1280$, mentre sia BGK sia MRT-GEMM (\texttt{sm\_70}) si arrestano a $Re_{\max} = 320$ per il criterio di stabilità continua (nel caso di MRT-GEMM a causa della divergenza intermedia a $\tau = 0.515$).
+
+\subsection{FP64}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100double/survival_iterations_vs_tau_400x100.png}
+    \caption{Stabilità numerica in FP64 su griglia $400 \times 100$ su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp64_400}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100double/survival_iterations_vs_tau_800x200.png}
+    \caption{Stabilità numerica in FP64 su griglia $800 \times 200$ su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp64_800}
+\end{figure}
+
+Le Figure~\ref{fig:v100_fp64_400} e \ref{fig:v100_fp64_800} evidenziano l'effetto della precisione ridotta interna del percorso Tensor Core (\texttt{fp16} in ingresso, \texttt{fp32} in accumulo): mentre MRT scalare in FP64 estende notevolmente la stabilità (fino a $\tau = 0.5105$ su $400 \times 100$ e sull'intero intervallo fino a $\tau = 0.5015$ su $800 \times 200$), MRT-GEMM (\texttt{sm\_70}) risente degli errori di arrotondamento anticipando la divergenza rispetto a MRT e BGK nei regimi intermedi ($\tau = 0.515$--$0.5075$). Tuttavia, per i valori più estremi di $\tau$ su $800 \times 200$ ($\tau \le 0.5045$), MRT-GEMM (\texttt{sm\_70}) continua a completare tra $12\,000$ e $15\,500$ iterazioni, ben oltre il collasso di BGK ($\sim 3000$--$3500$).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100double/mlups_comparison.png}
+    \caption{Throughput medio (MLUPS) e deviazione standard in FP64 su NVIDIA V100: confronto tra BGK, MRT e MRT-GEMM (\texttt{sm\_70}).}
+    \label{fig:v100_fp64_mlups}
+\end{figure}
+
+Come mostrato in Figura~\ref{fig:v100_fp64_mlups}, grazie all'elevato throughput FP64 nativo dell'architettura Volta (rapporto $1:2$ rispetto a FP32), il calo prestazionale rispetto a FP32 è molto più contenuto che su Turing. Su $400 \times 100$ MRT-GEMM (\texttt{sm\_70}) raggiunge $882.8$~MLUPS ($+8.4\%$ su MRT a $814.3$ e $+3.0\%$ su BGK a $856.9$), mentre su $800 \times 200$ ottiene $1793.9$~MLUPS, intermedio tra MRT ($1774.6$~MLUPS) e BGK ($1813.2$~MLUPS).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100double/re_max_vs_resolution.png}
+    \caption{Numero di Reynolds massimo stabile con continuità ($Re_{\max}$) in FP64 su NVIDIA V100 al variare della risoluzione.}
+    \label{fig:v100_fp64_remax}
+\end{figure}
+
+Infine, la Figura~\ref{fig:v100_fp64_remax} conferma che MRT scalare in FP64 raggiunge il massimo $Re_{\max}$ stabile con continuità ($914$ su $400 \times 100$ e $6400$ su $800 \times 200$), seguito da BGK ($640$ e $1280$), mentre MRT-GEMM (\texttt{sm\_70}) si ferma a $320$ su $400 \times 100$ e $640$ su $800 \times 200$ a causa del limite intrinseco della precisione mista \texttt{fp16}/\texttt{fp32} sui Tensor Core.
+
+
+\printbibliography[title={Bibliografia}]
+
+\end{document}
