@@ -466,17 +466,6 @@ Questa scelta massimizza la sparsit\`a della coda scalare: nella matrice di d'Hu
 \end{enumerate}
 
 \noindent
-Nota: immagini generate dall'IA per avere un quadro grafico della situazione matrici.
-
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.85\textwidth]{immaginepercapire.jpeg}
-\end{figure}
-
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=0.85\textwidth]{immaginepercapire2.jpeg}
-\end{figure}
 
 \section{Misurazioni su NVIDIA V100}
 
@@ -558,7 +547,51 @@ Come mostrato in Figura~\ref{fig:v100_fp64_mlups}, grazie all'elevato throughput
 
 Infine, la Figura~\ref{fig:v100_fp64_remax} conferma che MRT scalare in FP64 raggiunge il massimo $Re_{\max}$ stabile con continuità ($914$ su $400 \times 100$ e $6400$ su $800 \times 200$), seguito da BGK ($640$ e $1280$), mentre MRT-GEMM (\texttt{sm\_70}) si ferma a $320$ su $400 \times 100$ e $640$ su $800 \times 200$ a causa del limite intrinseco della precisione mista \texttt{fp16}/\texttt{fp32} sui Tensor Core.
 
+\section{Saturazione su NVIDIA V100}
 
+Per valutare le prestazioni dei vari operatori in regime di saturazione della GPU, sono stati eseguiti test su griglie di dimensioni elevate disabilitando output periodici, I/O su disco e controlli di convergenza CPU-GPU.
+
+\begin{table}[H]
+    \centering
+    \caption{Parametri utilizzati per i test di saturazione su NVIDIA V100.}
+    \label{tab:v100_sat_params}
+    \begin{tabular}{@{}l l p{7cm}@{}}
+        \toprule
+        \textbf{Parametro} & \textbf{Valore} & \textbf{Descrizione} \\
+        \midrule
+        \texttt{lx}      & \texttt{3200}   & Lunghezza del dominio (oppure \texttt{6400}, scalando \texttt{ly} di conseguenza) \\
+        \texttt{ly}      & \texttt{800}    & Altezza del dominio (oppure \texttt{1600}) \\
+        \texttt{svisc}   & \texttt{0.02}   & Viscosità ($\tau = 0.56$): regime stabile per evitare divergenze \\
+        \texttt{u0}      & \texttt{0.1}    & Velocità di ingresso \\
+        \texttt{itfin}   & \texttt{5000}   & Iterazioni totali (2000--5000 sufficienti a regime su griglie grandi) \\
+        \texttt{ivtim}   & \texttt{100000} & $> \texttt{itfin}$: disattiva output e diagnostica periodica \\
+        \texttt{isignal} & \texttt{100000} & $> \texttt{itfin}$: evita pause per il calcolo di statistiche \\
+        \texttt{itsave}  & \texttt{100000} & $> \texttt{itfin}$: disabilita l'I/O su disco \\
+        \texttt{icheck}  & \texttt{100000} & $> \texttt{itfin}$: evita sincronizzazioni CPU-GPU per controlli \texttt{NaN}/\texttt{Ma} \\
+        \texttt{irestart}& \texttt{0}      & Nessun restart da checkpoint \\
+        \texttt{init\_v} & \texttt{0}      & Inizializzazione velocità di default \\
+        \texttt{ipad}    & \texttt{0}      & Nessun padding aggiuntivo \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Risultati}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100saturation/mlups_comparison.png}
+    \caption{Confronto del throughput (MLUPS) dei vari operatori in regime di saturazione su NVIDIA V100.}
+    \label{fig:v100_sat_fp32_mlups}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{v100saturation/re_max_vs_resolution.png}
+    \caption{Confronto del numero di Reynolds massimo ($Re_{\max}$) dei vari operatori su NVIDIA V100.}
+    \label{fig:v100_sat_fp32_reynolds}
+\end{figure}
+
+Su griglia $3200 \times 800$ in FP32 su NVIDIA V100, tutti e tre i solver (\texttt{BGK}, \texttt{MRT} e \texttt{MRT-GEMM (sm\_70)}) risultano stabili fino al limite esplorato di $Re_{\max} = 8000$. Sul piano prestazionale, \texttt{MRT-GEMM (sm\_70)} raggiunge $6445.3$~MLUPS, superando \texttt{MRT} scalare ($6282.2$~MLUPS) del $+2.6\%$ e \texttt{BGK} ($6272.6$~MLUPS) del $+2.8\%$.
 \printbibliography[title={Bibliografia}]
 
 \end{document}
